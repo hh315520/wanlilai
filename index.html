@@ -424,10 +424,10 @@ const availableCount = $('availableCount'), teamACount = $('teamACount'), teamBC
 const rawInput = $('rawInput'), syncDot = $('syncDot'), adminPanel = $('adminPanel');
 const noPlayersMsg = $('noPlayersMsg');
 
-// ==================== BGM（手机浏览器不预加载，需用户点击触发）====================
+// ==================== BGM（点击按钮播放/暂停）====================
 const bgm = $('bgm'), bgmToggle = $('bgmToggle');
 const bgmIconWrap = $('bgmIconWrap'), bgmEq = $('bgmEq'), bgmLabel = $('bgmLabel');
-let bgmPlaying = false, bgmEverPlayed = false;
+let bgmPlaying = false;
 
 function updateBgmUI() {
   if (bgmPlaying) {
@@ -435,56 +435,27 @@ function updateBgmUI() {
     bgmIconWrap.textContent = '🎵'; bgmLabel.textContent = '播放中';
   } else {
     bgmIconWrap.classList.remove('playing'); bgmEq.classList.remove('playing');
-    bgmIconWrap.textContent = bgmEverPlayed ? '🔇' : '🎵';
-    bgmLabel.textContent = '点击播放';
+    bgmIconWrap.textContent = '🎵'; bgmLabel.textContent = '点击播放';
   }
 }
 
-function tryPlay() {
-  // 直接调用 play()，浏览器在用户手势下会开始下载+播放
-  bgm.play().then(() => {
-    bgmPlaying = true;
-    bgmEverPlayed = true;
-    updateBgmUI();
-    console.log('🎵 BGM 开始播放');
-  }).catch((err) => {
-    console.warn('BGM 播放失败:', err.name, err.message);
-    bgmPlaying = false;
-    updateBgmUI();
-  });
-}
-
-bgm.addEventListener('play',  () => { bgmPlaying = true;  updateBgmUI(); });
-bgm.addEventListener('pause', () => { bgmPlaying = false; updateBgmUI(); });
-bgm.addEventListener('ended', () => { bgmPlaying = false; updateBgmUI(); });
-bgm.addEventListener('error', (e) => {
-  console.warn('BGM 加载错误:', bgm.error);
-  bgmPlaying = false;
-  updateBgmUI();
-  bgmLabel.textContent = '加载失败';
-});
-
-// 点音乐控件切换
+// 点击音乐按钮直接播放/暂停（用户手势保证手机浏览器接受）
 bgmToggle.addEventListener('click', (e) => {
   e.stopPropagation();
   if (bgm.paused) {
-    tryPlay();
+    bgm.play().then(() => { bgmPlaying = true; updateBgmUI(); })
+      .catch(() => { bgmLabel.textContent = '播放失败'; });
   } else {
     bgm.pause();
+    bgmPlaying = false;
+    updateBgmUI();
   }
 });
 
-// 用户首次触摸/点击页面 → 自动播放
-let autoTriggered = false;
-const autoPlay = (e) => {
-  if (autoTriggered || bgmEverPlayed) return;
-  autoTriggered = true;
-  tryPlay();
-};
-document.addEventListener('click',    autoPlay, { once: false });
-document.addEventListener('touchend', autoPlay, { once: false });
+bgm.addEventListener('play',  () => { bgmPlaying = true;  updateBgmUI(); });
+bgm.addEventListener('pause', () => { bgmPlaying = false; updateBgmUI(); });
+bgm.addEventListener('error', () => { bgmPlaying = false; updateBgmUI(); bgmLabel.textContent = '加载失败'; });
 
-// 立即设置就绪状态（不等待 canplay，手机不会触发）
 updateBgmUI();
 
 // ==================== 身份切换 ====================
@@ -535,7 +506,15 @@ function parseList(raw) {
     if (name.length < 2 && !/[一-鿿]/.test(name)) continue;
     if (!players.includes(name)) players.push(name);
   }
-  return players;
+  // 排序：名字末尾有数字的按数字从高到低排前面，无数字的保持原顺序
+  const withNum = [], withoutNum = [];
+  players.forEach(p => {
+    const m = p.match(/(\d+)$/);
+    if (m) withNum.push({ name: p, num: parseInt(m[1]) });
+    else withoutNum.push(p);
+  });
+  withNum.sort((a, b) => b.num - a.num);
+  return [...withNum.map(x => x.name), ...withoutNum];
 }
 
 $('parseBtn').addEventListener('click', async () => {
@@ -663,6 +642,7 @@ $('cancelReset').addEventListener('click', () => $('resetModal').classList.add('
 $('resetModal').addEventListener('click', e => { if (e.target === $('resetModal')) $('resetModal').classList.add('hidden'); });
 $('confirmReset').addEventListener('click', async () => {
   $('resetModal').classList.add('hidden');
+  captainA = null; captainB = null;
   teamA = []; teamB = []; currentPicker = null; phase = 'idle';
   render(); await saveStateToDB();
 });
