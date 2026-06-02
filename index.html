@@ -126,6 +126,12 @@
     .player-card.no-click:active { transform: none; }
     .player-card.dragging { opacity: 0.4; transform: scale(0.95); }
     .player-card.drag-over { border-color: #ffd966; box-shadow: 0 0 15px #ffb347; transform: scale(1.05); }
+    .player-card .remove-x {
+      display: none;
+      margin-left: 2px; font-size: 0.7rem; color: #ff6666;
+      cursor: pointer; font-weight: bold;
+    }
+    .player-card.show-x .remove-x { display: inline; }
 
     .team-container { display: flex; gap: 8px; margin: 10px 0; }
     .team-box {
@@ -270,6 +276,7 @@
   </div>
 
   <div style="display:flex; gap:6px; justify-content:center; margin-top:8px;">
+    <button class="btn btn-small" id="undoBtn" title="撤回上一步">↩ 撤回</button>
     <button class="btn btn-small btn-danger" id="resetBtn">🔄 重置</button>
     <button class="btn btn-small" id="exportBtn">📋 导出</button>
   </div>
@@ -318,6 +325,7 @@ let captainA = null, captainB = null;
 let teamA = [], teamB = [];
 let currentPicker = null, phase = 'idle';
 let userRole = 'spectator';
+let historyStack = [];  // 撤回历史
 
 // ==================== 数据同步（fetch 直接调用 REST API）====================
 const API = SUPABASE_URL + '/rest/v1/game_state';
@@ -354,7 +362,28 @@ async function loadStateFromDB() {
   }
 }
 
+// ==================== 撤回 ====================
+function pushHistory() {
+  historyStack.push({
+    allPlayers: [...allPlayers],
+    captainA, captainB,
+    teamA: [...teamA], teamB: [...teamB],
+    currentPicker, phase
+  });
+  if (historyStack.length > 30) historyStack.shift();
+}
+
+function undo() {
+  if (!historyStack.length) return false;
+  const prev = historyStack.pop();
+  allPlayers = prev.allPlayers; captainA = prev.captainA; captainB = prev.captainB;
+  teamA = prev.teamA; teamB = prev.teamB;
+  currentPicker = prev.currentPicker; phase = prev.phase;
+  return true;
+}
+
 async function saveStateToDB() {
+  pushHistory();  // 每次保存前记录历史
   isSaving = true;
   const state = { allPlayers, captainA, captainB, teamA, teamB, currentPicker, phase };
   try {
@@ -480,6 +509,7 @@ document.querySelectorAll('.role-btn').forEach(btn => {
       btn.classList.add('active');
       if (adminPanel) adminPanel.classList.toggle('hidden', userRole !== 'admin');
       const rb = $('resetBtn'); if (rb) rb.classList.toggle('hidden', userRole === 'spectator');
+      const ub = $('undoBtn'); if (ub) ub.classList.toggle('hidden', userRole === 'spectator');
       render();
     } catch(e) { console.error(e); alert('操作失败，请刷新'); }
   });
@@ -719,45 +749,91 @@ function render() {
   captainADisplay.textContent = '🟢 A: ' + (captainA || '未选');
   captainBDisplay.textContent = '🟠 B: ' + (captainB || '未选');
 
-  // 可选池（支持拖拽排序）
+  // 可选池（支持拖拽排序，仅队长/管理员可拖）
+  const canEdit = userRole !== 'spectator';
   availableCount.textContent = available.length ? '('+available.length+'人)' : '';
   availablePool.innerHTML = available.map((p, i) =>
-    '<span class="player-card" draggable="true" data-player="'+esc(p)+'" data-idx="'+i+'">'+p+'</span>'
+    '<span class="player-card" draggable="'+canEdit+'" data-player="'+esc(p)+'" data-idx="'+i+'">'+p+'</span>'
   ).join('');
   noPlayersMsg.classList.toggle('hidden', allPlayers.length > 0);
 
-  // 队伍
+  // 队伍（显示删除按钮）
   const sortT = (t, cap) => {
     const r = t.filter(p=>p!==cap);
     return (cap && t.includes(cap)) ? [cap, ...r] : t;
   };
+  const makeTeamCard = (p, team, cap) => {
+    const isCap = p === cap;
+    const cls = 'team-' + (team === 'A' ? 'a' : 'b');
+    let html = '<span class="player-card ' + cls + (isCap ? ' captain' : '') + ' no-click';
+    if (canEdit) html += ' show-x';
+    html += '">' + p + (isCap ? ' 👑' : '');
+    if (canEdit) html += '<span class="remove-x" data-remove="'+esc(p)+'" data-team="'+team+'" title="移除"> ✕</span>';
+    html += '</span>';
+    return html;
+  };
   const dA = sortT(teamA, captainA), dB = sortT(teamB, captainB);
-  teamAContainer.innerHTML = dA.map(p =>
-    '<span class="player-card team-a'+(p===captainA?' captain':'')+' no-click">'+p+(p===captainA?' 👑':'')+'</span>'
-  ).join('');
-  teamBContainer.innerHTML = dB.map(p =>
-    '<span class="player-card team-b'+(p===captainB?' captain':'')+' no-click">'+p+(p===captainB?' 👑':'')+'</span>'
-  ).join('');
+  teamAContainer.innerHTML = dA.map(p => makeTeamCard(p, 'A', captainA)).join('');
+  teamBContainer.innerHTML = dB.map(p => makeTeamCard(p, 'B', captainB)).join('');
   teamACount.textContent = teamA.length ? teamA.length+'人' : '';
   teamBCount.textContent = teamB.length ? teamB.length+'人' : '';
 
-  // 事件：点击选人 + 拖拽排序
+  // 事件：点击选人 + 拖拽排序 + 删除队员
   availablePool.querySelectorAll('.player-card').forEach(card => {
     card.addEventListener('click', () => handlePick(card.dataset.player));
-    // 拖拽
-    card.addEventListener('dragstart', onDragStart);
-    card.addEventListener('dragend', onDragEnd);
-    card.addEventListener('dragover', onDragOver);
-    card.addEventListener('dragleave', onDragLeave);
-    card.addEventListener('drop', onDrop);
-    // 手机端触摸拖拽
-    card.addEventListener('touchstart', onTouchStart, { passive: false });
-    card.addEventListener('touchmove', onTouchMove, { passive: false });
-    card.addEventListener('touchend', onTouchEnd);
+    if (canEdit) {
+      card.addEventListener('dragstart', onDragStart);
+      card.addEventListener('dragend', onDragEnd);
+      card.addEventListener('dragover', onDragOver);
+      card.addEventListener('dragleave', onDragLeave);
+      card.addEventListener('drop', onDrop);
+      card.addEventListener('touchstart', onTouchStart, { passive: false });
+      card.addEventListener('touchmove', onTouchMove, { passive: false });
+      card.addEventListener('touchend', onTouchEnd);
+    }
+  });
+  // 删除按钮事件
+  document.querySelectorAll('.remove-x').forEach(x => {
+    x.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const player = x.dataset.remove;
+      const team = x.dataset.team;
+      if (confirm('将「' + player + '」移出队伍？')) removePlayer(player, team);
+    });
   });
 }
 
-// ==================== 重置 & 导出 ====================
+// ==================== 撤回 & 重置 & 导出 ====================
+$('undoBtn').addEventListener('click', () => {
+  if (userRole === 'spectator') { alert('仅队长/管理员可撤回'); return; }
+  if (!historyStack.length) { alert('没有可撤回的操作'); return; }
+  if (!undo()) { alert('撤回失败'); return; }
+  render(); saveStateToDB();
+  logStatus('↩ 已撤回上一步');
+});
+
+// 删除队员（从队伍中移除）
+function removePlayer(player, team) {
+  if (userRole === 'spectator') return;
+  if (phase === 'idle') {
+    // 队长指定阶段：取消队长
+    if (player === captainA) { captainA = null; teamA = teamA.filter(p => p !== player); }
+    if (player === captainB) { captainB = null; teamB = teamB.filter(p => p !== player); }
+  } else {
+    if (team === 'A') teamA = teamA.filter(p => p !== player);
+    else teamB = teamB.filter(p => p !== player);
+    // 如果队长被移除但仍是队长身份，保留队长身份
+    if (player === captainA && !teamA.includes(captainA)) { /* captainA stays set */ }
+    if (player === captainB && !teamB.includes(captainB)) { /* captainB stays set */ }
+    // 检查是否要回退阶段
+    if (phase === 'done') {
+      phase = 'pick';
+      currentPicker = (teamA.length <= teamB.length) ? 'A' : 'B';
+    }
+  }
+  render(); saveStateToDB();
+}
+
 $('resetBtn').addEventListener('click', () => {
   if (userRole === 'spectator') { alert('仅队长/管理员可重置'); return; }
   $('resetModal').classList.remove('hidden');
