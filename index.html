@@ -383,7 +383,6 @@ function undo() {
 }
 
 async function saveStateToDB() {
-  pushHistory();  // 每次保存前记录历史
   isSaving = true;
   const state = { allPlayers, captainA, captainB, teamA, teamB, currentPicker, phase };
   try {
@@ -555,6 +554,7 @@ $('parseBtn').addEventListener('click', async () => {
   if (!raw.trim()) { alert('请先粘贴微信接龙'); return; }
   const players = parseList(raw);
   if (players.length < 2) { alert('解析失败，仅' + players.length + '人。格式：1. 昵称'); return; }
+  pushHistory();
   allPlayers = players; captainA = null; captainB = null;
   teamA = []; teamB = []; currentPicker = null; phase = 'idle';
   render(); await saveStateToDB();
@@ -564,6 +564,7 @@ $('parseBtn').addEventListener('click', async () => {
 $('adminClearBtn').addEventListener('click', async () => {
   if (userRole !== 'admin') return;
   if (!confirm('确认清空？')) return;
+  pushHistory();
   allPlayers = []; captainA = null; captainB = null;
   teamA = []; teamB = []; currentPicker = null; phase = 'idle';
   render(); await saveStateToDB();
@@ -572,6 +573,7 @@ $('adminClearBtn').addEventListener('click', async () => {
 // ==================== 选人 ====================
 function handlePick(player) {
   if (userRole === 'spectator') return;
+  pushHistory();
   const sel = [...teamA, ...teamB];
 
   if (phase === 'idle') {
@@ -700,6 +702,7 @@ function onTouchEnd(e) {
 }
 
 function reorderPlayers(fromName, toName) {
+  pushHistory();
   const sel = [...teamA, ...teamB];
   // 只对可选池中的玩家排序（已选的保持不动）
   const available = allPlayers.filter(p => !sel.includes(p));
@@ -749,11 +752,14 @@ function render() {
   captainADisplay.textContent = '🟢 A: ' + (captainA || '未选');
   captainBDisplay.textContent = '🟠 B: ' + (captainB || '未选');
 
-  // 可选池（支持拖拽排序，仅队长/管理员可拖）
+  // 可选池（支持拖拽排序，仅队长/管理员可拖；管理员可删除）
   const canEdit = userRole !== 'spectator';
+  const isAdmin = userRole === 'admin';
   availableCount.textContent = available.length ? '('+available.length+'人)' : '';
   availablePool.innerHTML = available.map((p, i) =>
-    '<span class="player-card" draggable="'+canEdit+'" data-player="'+esc(p)+'" data-idx="'+i+'">'+p+'</span>'
+    '<span class="player-card'+(isAdmin?' show-x':'')+'" draggable="'+canEdit+'" data-player="'+esc(p)+'" data-idx="'+i+'">'+p +
+    (isAdmin ? '<span class="remove-x" data-del="'+esc(p)+'" title="从名单删除"> ✕</span>' : '') +
+    '</span>'
   ).join('');
   noPlayersMsg.classList.toggle('hidden', allPlayers.length > 0);
 
@@ -792,13 +798,40 @@ function render() {
       card.addEventListener('touchend', onTouchEnd);
     }
   });
-  // 删除按钮事件
-  document.querySelectorAll('.remove-x').forEach(x => {
+  // 删除队员按钮
+  document.querySelectorAll('.remove-x[data-remove]').forEach(x => {
     x.addEventListener('click', (e) => {
       e.stopPropagation();
       const player = x.dataset.remove;
       const team = x.dataset.team;
       if (confirm('将「' + player + '」移出队伍？')) removePlayer(player, team);
+    });
+  });
+  // 从名单中彻底删除（仅管理员）
+  document.querySelectorAll('.remove-x[data-del]').forEach(x => {
+    x.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const player = x.dataset.del;
+      if (!confirm('将「' + player + '」从名单中彻底移除？')) return;
+      pushHistory();
+      // 从队伍中移除
+      teamA = teamA.filter(p => p !== player);
+      teamB = teamB.filter(p => p !== player);
+      if (captainA === player) captainA = null;
+      if (captainB === player) captainB = null;
+      // 从名单移除
+      allPlayers = allPlayers.filter(p => p !== player);
+      // 检查选人是否完成
+      if (phase === 'done') {
+        phase = 'pick';
+        currentPicker = (teamA.length <= teamB.length) ? 'A' : 'B';
+      }
+      // 如果队长被删，回到idle
+      if (!captainA || !captainB) {
+        if (phase === 'pick' && (!captainA || !captainB)) phase = 'idle';
+        currentPicker = null;
+      }
+      render(); saveStateToDB();
     });
   });
 }
@@ -815,6 +848,7 @@ $('undoBtn').addEventListener('click', () => {
 // 删除队员（从队伍中移除）
 function removePlayer(player, team) {
   if (userRole === 'spectator') return;
+  pushHistory();
   if (phase === 'idle') {
     // 队长指定阶段：取消队长
     if (player === captainA) { captainA = null; teamA = teamA.filter(p => p !== player); }
@@ -842,6 +876,7 @@ $('cancelReset').addEventListener('click', () => $('resetModal').classList.add('
 $('resetModal').addEventListener('click', e => { if (e.target === $('resetModal')) $('resetModal').classList.add('hidden'); });
 $('confirmReset').addEventListener('click', async () => {
   $('resetModal').classList.add('hidden');
+  pushHistory();
   captainA = null; captainB = null;
   teamA = []; teamB = []; currentPicker = null; phase = 'idle';
   render(); await saveStateToDB();
