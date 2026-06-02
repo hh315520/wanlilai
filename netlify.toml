@@ -1,0 +1,79 @@
+# Netlify 配置文件
+# 文档: https://docs.netlify.com/configure-builds/file-based-configuration/
+
+[build]
+  # 静态站点，直接发布根目录
+  publish = "."
+
+# 安全响应头
+[[headers]]
+  for = "/*"
+  [headers.values]
+    # 防止被嵌入 iframe（防点击劫持）
+    X-Frame-Options = "DENY"
+    # 启用浏览器 XSS 过滤器
+    X-XSS-Protection = "1; mode=block"
+    # 禁止 MIME 类型嗅探
+    X-Content-Type-Options = "nosniff"
+    # 限制 referrer 信息泄露
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+# HTML 文件不缓存（保证更新即时生效）
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+    Pragma = "no-cache"
+    Expires = "0"
+
+# 静态资源长期缓存
+[[headers]]
+  for = "/*.js"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.css"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.png"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.jpg"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.svg"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.woff2"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# 音频文件缓存
+[[headers]]
+  for = "/*.mp3"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+# Content Security Policy（宽松版 — 允许 Supabase CDN 和音频源）
+# 如果你的 Supabase URL 或音频 URL 不同，请修改下面这行
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = """
+      default-src 'self';
+      script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;
+      connect-src 'self' https://*.supabase.co wss://*.supabase.co;
+      media-src 'self' https://ys-j.ysepan.com;
+      style-src 'self' 'unsafe-inline';
+      font-src 'self' https://cdn.jsdelivr.net data:;
+      img-src 'self' data:;
+    """
