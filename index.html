@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>传说平台 · 对内选人</title>
+  <title>华东猛禽 · 队内选人</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
     body {
@@ -226,7 +226,7 @@
 </head>
 <body>
 <div class="main-container">
-  <h1>传说平台 · 对内选人</h1>
+  <h1>华东猛禽 · 队内选人</h1>
   <div class="subtitle">⚔️ 荣耀之战 · 阵容由你定 ⚔️</div>
 
   <div class="role-switch">
@@ -662,22 +662,36 @@ function onTouchStart(e) {
   this.style.transition = 'none';
 }
 
+// 计算触摸点到卡片中心的距离
+function distToCard(tx, ty, card) {
+  const r = card.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  return Math.sqrt((tx - cx) ** 2 + (ty - cy) ** 2);
+}
+
 function onTouchMove(e) {
   if (!touchCard) return;
   e.preventDefault();
-  const dy = e.touches[0].clientY - touchStartY;
+  const tx = e.touches[0].clientX;
+  const ty = e.touches[0].clientY;
+  // 视觉跟随（只用Y轴位移，保持水平不飘）
+  const dy = ty - touchStartY;
   touchCard.style.transform = 'translateY(' + dy + 'px)';
   touchCard.style.opacity = '0.7';
   touchCard.style.zIndex = '10';
-  // 高亮下方卡片
+  // 找最近的卡片（XY综合距离）
   const cards = [...availablePool.querySelectorAll('.player-card')];
   cards.forEach(c => c.classList.remove('drag-over'));
-  const over = cards.find(c => {
-    const rect = c.getBoundingClientRect();
-    return c !== touchCard && e.touches[0].clientY > rect.top && e.touches[0].clientY < rect.bottom;
+  let best = null, bestDist = Infinity;
+  cards.forEach(c => {
+    if (c === touchCard) return;
+    const d = distToCard(tx, ty, c);
+    if (d < bestDist) { bestDist = d; best = c; }
   });
-  if (over && over.dataset.player !== touchCard.dataset.player) {
-    over.classList.add('drag-over');
+  // 只有足够近时才高亮（触摸点在卡片50px范围内）
+  if (best && bestDist < 50 && best.dataset.player !== touchCard.dataset.player) {
+    best.classList.add('drag-over');
   }
 }
 
@@ -687,16 +701,18 @@ function onTouchEnd(e) {
   touchCard.style.transform = '';
   touchCard.style.opacity = '';
   touchCard.style.zIndex = '';
-  // 找到目标
   const cards = [...availablePool.querySelectorAll('.player-card')];
   cards.forEach(c => c.classList.remove('drag-over'));
   const touch = e.changedTouches[0];
-  const over = cards.find(c => {
-    const rect = c.getBoundingClientRect();
-    return c !== touchCard && touch.clientY > rect.top && touch.clientY < rect.bottom;
+  // 同样用距离判断
+  let best = null, bestDist = Infinity;
+  cards.forEach(c => {
+    if (c === touchCard) return;
+    const d = distToCard(touch.clientX, touch.clientY, c);
+    if (d < bestDist) { bestDist = d; best = c; }
   });
-  if (over && over.dataset.player !== touchCard.dataset.player) {
-    reorderPlayers(touchCard.dataset.player, over.dataset.player);
+  if (best && bestDist < 60 && best.dataset.player !== touchCard.dataset.player) {
+    reorderPlayers(touchCard.dataset.player, best.dataset.player);
   }
   touchCard = null;
 }
