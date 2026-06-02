@@ -124,14 +124,19 @@
     .player-card.captain { font-weight: bold; border-width: 2px; transform: scale(1.05); }
     .player-card.no-click { cursor: default; opacity: 0.85; }
     .player-card.no-click:active { transform: none; }
-    .player-card.dragging { opacity: 0.4; transform: scale(0.95); }
-    .player-card.drag-over { border-color: #ffd966; box-shadow: 0 0 15px #ffb347; transform: scale(1.05); }
     .player-card .remove-x {
       display: none;
       margin-left: 2px; font-size: 0.7rem; color: #ff6666;
       cursor: pointer; font-weight: bold;
     }
+    .player-card .move-arrow {
+      display: none;
+      font-size: 0.65rem; cursor: pointer; color: #ffd966;
+      padding: 0 2px; user-select: none;
+    }
+    .player-card .move-arrow:active { color: #fff; }
     .player-card.show-x .remove-x { display: inline; }
+    .player-card.show-arrows .move-arrow { display: inline; }
 
     .team-container { display: flex; gap: 8px; margin: 10px 0; }
     .team-box {
@@ -615,129 +620,24 @@ function handlePick(player) {
   }
 }
 
-// ==================== 拖拽排序 ====================
-let dragPlayer = null;
-let dragGhost = null;
-let touchStartY = 0, touchCard = null, touchClone = null;
-
-function onDragStart(e) {
-  dragPlayer = this.dataset.player;
-  this.classList.add('dragging');
-  e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData('text/plain', dragPlayer);
-}
-
-function onDragEnd(e) {
-  this.classList.remove('dragging');
-  availablePool.querySelectorAll('.player-card').forEach(c => c.classList.remove('drag-over'));
-  dragPlayer = null;
-}
-
-function onDragOver(e) {
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'move';
-  if (this.dataset.player !== dragPlayer) {
-    this.classList.add('drag-over');
-  }
-}
-
-function onDragLeave(e) {
-  this.classList.remove('drag-over');
-}
-
-function onDrop(e) {
-  e.preventDefault();
-  this.classList.remove('drag-over');
-  const targetPlayer = this.dataset.player;
-  if (!dragPlayer || dragPlayer === targetPlayer) return;
-  reorderPlayers(dragPlayer, targetPlayer);
-  dragPlayer = null;
-}
-
-// 手机触摸拖拽
-function onTouchStart(e) {
-  if (e.touches.length !== 1) return;
-  touchCard = this;
-  touchStartY = e.touches[0].clientY;
-  this.style.transition = 'none';
-}
-
-// 计算触摸点到卡片中心的距离
-function distToCard(tx, ty, card) {
-  const r = card.getBoundingClientRect();
-  const cx = r.left + r.width / 2;
-  const cy = r.top + r.height / 2;
-  return Math.sqrt((tx - cx) ** 2 + (ty - cy) ** 2);
-}
-
-function onTouchMove(e) {
-  if (!touchCard) return;
-  e.preventDefault();
-  const tx = e.touches[0].clientX;
-  const ty = e.touches[0].clientY;
-  // 视觉跟随（只用Y轴位移，保持水平不飘）
-  const dy = ty - touchStartY;
-  touchCard.style.transform = 'translateY(' + dy + 'px)';
-  touchCard.style.opacity = '0.7';
-  touchCard.style.zIndex = '10';
-  // 找最近的卡片（XY综合距离）
-  const cards = [...availablePool.querySelectorAll('.player-card')];
-  cards.forEach(c => c.classList.remove('drag-over'));
-  let best = null, bestDist = Infinity;
-  cards.forEach(c => {
-    if (c === touchCard) return;
-    const d = distToCard(tx, ty, c);
-    if (d < bestDist) { bestDist = d; best = c; }
-  });
-  // 只有足够近时才高亮（触摸点在卡片50px范围内）
-  if (best && bestDist < 50 && best.dataset.player !== touchCard.dataset.player) {
-    best.classList.add('drag-over');
-  }
-}
-
-function onTouchEnd(e) {
-  if (!touchCard) return;
-  touchCard.style.transition = '';
-  touchCard.style.transform = '';
-  touchCard.style.opacity = '';
-  touchCard.style.zIndex = '';
-  const cards = [...availablePool.querySelectorAll('.player-card')];
-  cards.forEach(c => c.classList.remove('drag-over'));
-  const touch = e.changedTouches[0];
-  // 同样用距离判断
-  let best = null, bestDist = Infinity;
-  cards.forEach(c => {
-    if (c === touchCard) return;
-    const d = distToCard(touch.clientX, touch.clientY, c);
-    if (d < bestDist) { bestDist = d; best = c; }
-  });
-  if (best && bestDist < 60 && best.dataset.player !== touchCard.dataset.player) {
-    reorderPlayers(touchCard.dataset.player, best.dataset.player);
-  }
-  touchCard = null;
-}
-
-function reorderPlayers(fromName, toName) {
+// ==================== 排序（上下箭头按钮）====================
+function movePlayer(name, dir) {
   pushHistory();
   const sel = [...teamA, ...teamB];
-  // 只对可选池中的玩家排序（已选的保持不动）
   const available = allPlayers.filter(p => !sel.includes(p));
-  const fromIdx = available.indexOf(fromName);
-  const toIdx = available.indexOf(toName);
-  if (fromIdx < 0 || toIdx < 0) return;
-  // 移动
-  available.splice(fromIdx, 1);
-  available.splice(toIdx, 0, fromName);
-  // 重建 allPlayers：已选的保持原顺序，可选的按新顺序
+  const idx = available.indexOf(name);
+  if (idx < 0) return;
+  const newIdx = idx + dir;
+  if (newIdx < 0 || newIdx >= available.length) return;
+  // 交换
+  [available[idx], available[newIdx]] = [available[newIdx], available[idx]];
+  // 重建 allPlayers
   const selectedSet = new Set(sel);
   const newAll = [];
   let availIdx = 0;
   for (const p of allPlayers) {
-    if (selectedSet.has(p)) {
-      newAll.push(p);
-    } else {
-      newAll.push(available[availIdx++]);
-    }
+    if (selectedSet.has(p)) { newAll.push(p); }
+    else { newAll.push(available[availIdx++]); }
   }
   allPlayers = newAll;
   render();
@@ -768,15 +668,24 @@ function render() {
   captainADisplay.textContent = '🟢 A: ' + (captainA || '未选');
   captainBDisplay.textContent = '🟠 B: ' + (captainB || '未选');
 
-  // 可选池（支持拖拽排序，仅队长/管理员可拖；管理员可删除）
+  // 可选池（排序箭头 + 管理员删除按钮）
   const canEdit = userRole !== 'spectator';
   const isAdmin = userRole === 'admin';
   availableCount.textContent = available.length ? '('+available.length+'人)' : '';
-  availablePool.innerHTML = available.map((p, i) =>
-    '<span class="player-card'+(isAdmin?' show-x':'')+'" draggable="'+canEdit+'" data-player="'+esc(p)+'" data-idx="'+i+'">'+p +
-    (isAdmin ? '<span class="remove-x" data-del="'+esc(p)+'" title="从名单删除"> ✕</span>' : '') +
-    '</span>'
-  ).join('');
+  availablePool.innerHTML = available.map((p, i) => {
+    let cls = 'player-card';
+    if (isAdmin) cls += ' show-x';
+    if (canEdit) cls += ' show-arrows';
+    let btns = '';
+    if (canEdit) {
+      btns += '<span class="move-arrow" data-move="'+esc(p)+'" data-dir="-1" title="上移">▲</span>';
+      btns += '<span class="move-arrow" data-move="'+esc(p)+'" data-dir="1" title="下移">▼</span>';
+    }
+    if (isAdmin) {
+      btns += '<span class="remove-x" data-del="'+esc(p)+'" title="从名单删除">✕</span>';
+    }
+    return '<span class="'+cls+'" data-player="'+esc(p)+'">'+p+' '+btns+'</span>';
+  }).join('');
   noPlayersMsg.classList.toggle('hidden', allPlayers.length > 0);
 
   // 队伍（显示删除按钮）
@@ -800,19 +709,16 @@ function render() {
   teamACount.textContent = teamA.length ? teamA.length+'人' : '';
   teamBCount.textContent = teamB.length ? teamB.length+'人' : '';
 
-  // 事件：点击选人 + 拖拽排序 + 删除队员
+  // 事件：点击选人 + 排序箭头 + 删除队员
   availablePool.querySelectorAll('.player-card').forEach(card => {
     card.addEventListener('click', () => handlePick(card.dataset.player));
-    if (canEdit) {
-      card.addEventListener('dragstart', onDragStart);
-      card.addEventListener('dragend', onDragEnd);
-      card.addEventListener('dragover', onDragOver);
-      card.addEventListener('dragleave', onDragLeave);
-      card.addEventListener('drop', onDrop);
-      card.addEventListener('touchstart', onTouchStart, { passive: false });
-      card.addEventListener('touchmove', onTouchMove, { passive: false });
-      card.addEventListener('touchend', onTouchEnd);
-    }
+  });
+  // 排序箭头
+  document.querySelectorAll('.move-arrow').forEach(arrow => {
+    arrow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      movePlayer(arrow.dataset.move, parseInt(arrow.dataset.dir));
+    });
   });
   // 删除队员按钮
   document.querySelectorAll('.remove-x[data-remove]').forEach(x => {
