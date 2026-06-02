@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>华东猛禽 · 队内选人</title>
+  <title>传说平台 · 对内选人</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
     body {
@@ -124,6 +124,8 @@
     .player-card.captain { font-weight: bold; border-width: 2px; transform: scale(1.05); }
     .player-card.no-click { cursor: default; opacity: 0.85; }
     .player-card.no-click:active { transform: none; }
+    .player-card.dragging { opacity: 0.4; transform: scale(0.95); }
+    .player-card.drag-over { border-color: #ffd966; box-shadow: 0 0 15px #ffb347; transform: scale(1.05); }
 
     .team-container { display: flex; gap: 8px; margin: 10px 0; }
     .team-box {
@@ -218,7 +220,7 @@
 </head>
 <body>
 <div class="main-container">
-  <h1>华东猛禽 · 队内选人</h1>
+  <h1>传说平台 · 对内选人</h1>
   <div class="subtitle">⚔️ 荣耀之战 · 阵容由你定 ⚔️</div>
 
   <div class="role-switch">
@@ -581,6 +583,118 @@ function handlePick(player) {
   }
 }
 
+// ==================== 拖拽排序 ====================
+let dragPlayer = null;
+let dragGhost = null;
+let touchStartY = 0, touchCard = null, touchClone = null;
+
+function onDragStart(e) {
+  dragPlayer = this.dataset.player;
+  this.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragPlayer);
+}
+
+function onDragEnd(e) {
+  this.classList.remove('dragging');
+  availablePool.querySelectorAll('.player-card').forEach(c => c.classList.remove('drag-over'));
+  dragPlayer = null;
+}
+
+function onDragOver(e) {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  if (this.dataset.player !== dragPlayer) {
+    this.classList.add('drag-over');
+  }
+}
+
+function onDragLeave(e) {
+  this.classList.remove('drag-over');
+}
+
+function onDrop(e) {
+  e.preventDefault();
+  this.classList.remove('drag-over');
+  const targetPlayer = this.dataset.player;
+  if (!dragPlayer || dragPlayer === targetPlayer) return;
+  reorderPlayers(dragPlayer, targetPlayer);
+  dragPlayer = null;
+}
+
+// 手机触摸拖拽
+function onTouchStart(e) {
+  if (e.touches.length !== 1) return;
+  touchCard = this;
+  touchStartY = e.touches[0].clientY;
+  this.style.transition = 'none';
+}
+
+function onTouchMove(e) {
+  if (!touchCard) return;
+  e.preventDefault();
+  const dy = e.touches[0].clientY - touchStartY;
+  touchCard.style.transform = 'translateY(' + dy + 'px)';
+  touchCard.style.opacity = '0.7';
+  touchCard.style.zIndex = '10';
+  // 高亮下方卡片
+  const cards = [...availablePool.querySelectorAll('.player-card')];
+  cards.forEach(c => c.classList.remove('drag-over'));
+  const over = cards.find(c => {
+    const rect = c.getBoundingClientRect();
+    return c !== touchCard && e.touches[0].clientY > rect.top && e.touches[0].clientY < rect.bottom;
+  });
+  if (over && over.dataset.player !== touchCard.dataset.player) {
+    over.classList.add('drag-over');
+  }
+}
+
+function onTouchEnd(e) {
+  if (!touchCard) return;
+  touchCard.style.transition = '';
+  touchCard.style.transform = '';
+  touchCard.style.opacity = '';
+  touchCard.style.zIndex = '';
+  // 找到目标
+  const cards = [...availablePool.querySelectorAll('.player-card')];
+  cards.forEach(c => c.classList.remove('drag-over'));
+  const touch = e.changedTouches[0];
+  const over = cards.find(c => {
+    const rect = c.getBoundingClientRect();
+    return c !== touchCard && touch.clientY > rect.top && touch.clientY < rect.bottom;
+  });
+  if (over && over.dataset.player !== touchCard.dataset.player) {
+    reorderPlayers(touchCard.dataset.player, over.dataset.player);
+  }
+  touchCard = null;
+}
+
+function reorderPlayers(fromName, toName) {
+  const sel = [...teamA, ...teamB];
+  // 只对可选池中的玩家排序（已选的保持不动）
+  const available = allPlayers.filter(p => !sel.includes(p));
+  const fromIdx = available.indexOf(fromName);
+  const toIdx = available.indexOf(toName);
+  if (fromIdx < 0 || toIdx < 0) return;
+  // 移动
+  available.splice(fromIdx, 1);
+  available.splice(toIdx, 0, fromName);
+  // 重建 allPlayers：已选的保持原顺序，可选的按新顺序
+  const selectedSet = new Set(sel);
+  const newAll = [];
+  let availIdx = 0;
+  for (const p of allPlayers) {
+    if (selectedSet.has(p)) {
+      newAll.push(p);
+    } else {
+      newAll.push(available[availIdx++]);
+    }
+  }
+  allPlayers = newAll;
+  render();
+  saveStateToDB();
+}
+
 // ==================== 渲染（手机版：只显示可选池+队伍）====================
 function render() {
   const sel = [...teamA, ...teamB];
@@ -605,10 +719,10 @@ function render() {
   captainADisplay.textContent = '🟢 A: ' + (captainA || '未选');
   captainBDisplay.textContent = '🟠 B: ' + (captainB || '未选');
 
-  // 可选池
+  // 可选池（支持拖拽排序）
   availableCount.textContent = available.length ? '('+available.length+'人)' : '';
-  availablePool.innerHTML = available.map(p =>
-    '<span class="player-card" data-player="'+esc(p)+'">'+p+'</span>'
+  availablePool.innerHTML = available.map((p, i) =>
+    '<span class="player-card" draggable="true" data-player="'+esc(p)+'" data-idx="'+i+'">'+p+'</span>'
   ).join('');
   noPlayersMsg.classList.toggle('hidden', allPlayers.length > 0);
 
@@ -627,9 +741,19 @@ function render() {
   teamACount.textContent = teamA.length ? teamA.length+'人' : '';
   teamBCount.textContent = teamB.length ? teamB.length+'人' : '';
 
-  // 事件
+  // 事件：点击选人 + 拖拽排序
   availablePool.querySelectorAll('.player-card').forEach(card => {
     card.addEventListener('click', () => handlePick(card.dataset.player));
+    // 拖拽
+    card.addEventListener('dragstart', onDragStart);
+    card.addEventListener('dragend', onDragEnd);
+    card.addEventListener('dragover', onDragOver);
+    card.addEventListener('dragleave', onDragLeave);
+    card.addEventListener('drop', onDrop);
+    // 手机端触摸拖拽
+    card.addEventListener('touchstart', onTouchStart, { passive: false });
+    card.addEventListener('touchmove', onTouchMove, { passive: false });
+    card.addEventListener('touchend', onTouchEnd);
   });
 }
 
