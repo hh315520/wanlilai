@@ -236,9 +236,8 @@
 
   <div class="role-switch">
     <button class="role-btn admin-btn" data-role="admin">🔧</button>
-    <button class="role-btn active" data-role="spectator">👁️</button>
-    <button class="role-btn" data-role="captainA">⭐A</button>
-    <button class="role-btn" data-role="captainB">⭐B</button>
+    <button class="role-btn" data-role="captainA">A队长登入</button>
+    <button class="role-btn" data-role="captainB">B队长登入</button>
   </div>
 
   <div class="status-bar">
@@ -675,9 +674,9 @@ function render() {
   availablePool.innerHTML = available.map((p, i) => {
     let cls = 'player-card';
     if (isAdmin) cls += ' show-x';
-    if (canEdit) cls += ' show-arrows';
+    if (isAdmin) cls += ' show-arrows';
     let btns = '';
-    if (canEdit) {
+    if (isAdmin) {
       btns += '<span class="move-arrow" data-move="'+esc(p)+'" data-dir="-1" title="上移">▲</span>';
       btns += '<span class="move-arrow" data-move="'+esc(p)+'" data-dir="1" title="下移">▼</span>';
     }
